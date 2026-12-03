@@ -1,0 +1,452 @@
+import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const POPUP_WIDTH = 360;
+const POPUP_MAX_HEIGHT = 440;
+const SCREEN_MARGIN = 12;
+const CURSOR_OFFSET = 10;
+const MAX_PREVIEW_CHARS = 180;
+
+function formatPreviewText(text) {
+    const cleaned = text
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line.length > 0)
+        .slice(0, 2)
+        .join('\n');
+
+    const base = cleaned || text.trim();
+    if (base.length > MAX_PREVIEW_CHARS)
+        return `${base.slice(0, MAX_PREVIEW_CHARS - 1)}…`;
+
+    return base;
+}
+
+export class ClipboardPopup {
+    constructor({ store, onSelectItem }) {
+        this._store = store;
+        this._onSelectItem = onSelectItem;
+
+        this._isOpen = false;
+        this._grab = null;
+        this._searchVisible = false;
+        this._searchQuery = '';
+        this._destroyed = false;
+
+        this._signalIds = [];
+        this._unsubscribeStore = this._store.onChange(() => {
+            if (this._isOpen && !this._destroyed)
+                this._renderList();
+        });
+
+        this._buildUI();
+    }
+
+    _buildUI() {
+        this._backdrop = new St.Widget({
+            style_class: 'cm-backdrop',
+            reactive: true,
+            visible: false,
+            x: 0,
+            y: 0,
+        });
+
+        this._card = new St.BoxLayout({
+            style_class: 'cm-popup-card',
+            orientation: Clutter.Orientation.VERTICAL,
+            reactive: true,
+            width: POPUP_WIDTH,
+        });
+        this._backdrop.add_child(this._card);
+
+        // Header bar
+        const header = new St.BoxLayout({
+            style_class: 'cm-header',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        this._titleLabel = new St.Label({
+            style_class: 'cm-title',
+            text: 'Pano',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        header.add_child(this._titleLabel);
+
+        this._searchToggleBtn = new St.Button({
+            style_class: 'cm-header-btn',
+            can_focus: true,
+            accessible_name: 'Ara',
+            child: new St.Icon({
+                icon_name: 'system-search-symbolic',
+                style_class: 'cm-header-icon',
+            }),
+        });
+        this._connect(this._searchToggleBtn, 'clicked', () => {
+            this._toggleSearch();
+        });
+        header.add_child(this._searchToggleBtn);
+
+        this._clearBtn = new St.Button({
+            style_class: 'cm-header-btn cm-clear-btn',
+            can_focus: true,
+            accessible_name: 'Tümünü Temizle',
+            child: new St.Icon({
+                icon_name: 'edit-clear-all-symbolic',
+                style_class: 'cm-header-icon',
+            }),
+        });
+        this._connect(this._clearBtn, 'clicked', () => {
+            this._store.clearUnpinned();
+        });
+        header.add_child(this._clearBtn);
+
+        this._card.add_child(header);
+
+        // Search entry (HIDDEN by default)
+        this._searchContainer = new St.BoxLayout({
+            style_class: 'cm-search-container',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            visible: false,
+            x_expand: true,
+        });
+
+        this._searchEntry = new St.Entry({
+            style_class: 'cm-search-entry',
+            hint_text: 'Geçmişte ara...',
+            can_focus: true,
+            x_expand: true,
+        });
+        this._connect(this._searchEntry.clutter_text, 'text-changed', () => {
+            this._searchQuery = this._searchEntry.get_text().trim().toLowerCase();
+            this._renderList();
+        });
+        this._searchContainer.add_child(this._searchEntry);
+        this._card.add_child(this._searchContainer);
+
+        // Scrollable list
+        this._scrollView = new St.ScrollView({
+            style_class: 'cm-scroll-view',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+            y_expand: true,
+        });
+
+        this._listBox = new St.BoxLayout({
+            style_class: 'cm-list-box',
+            orientation: Clutter.Orientation.VERTICAL,
+            x_expand: true,
+        });
+        this._scrollView.set_child(this._listBox);
+        this._card.add_child(this._scrollView);
+
+        // Captured events on modal backdrop for Esc and outside click
+        this._connect(this._backdrop, 'captured-event', (_actor, event) => {
+            const type = event.type();
+
+            if (type === Clutter.EventType.KEY_PRESS) {
+                const symbol = event.get_key_symbol();
+                if (symbol === Clutter.KEY_Escape) {
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
+            } else if (type === Clutter.EventType.BUTTON_PRESS) {
+                const [ex, ey] = event.get_coords();
+                const [cx, cy] = this._card.get_transformed_position();
+                const [cw, ch] = this._card.get_transformed_size();
+
+                const insideCard =
+                    ex >= cx && ex <= cx + cw &&
+                    ey >= cy && ey <= cy + ch;
+
+                if (!insideCard) {
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
+            }
+
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _connect(obj, signal, callback) {
+        const id = obj.connect(signal, callback);
+        this._signalIds.push({ obj, id });
+        return id;
+    }
+
+    toggle() {
+        if (this._destroyed)
+            return;
+
+        if (this._isOpen)
+            this.close();
+        else
+            this.open();
+    }
+
+    open() {
+        if (this._isOpen || this._destroyed)
+            return;
+
+        // Always start with search hidden
+        this._setSearchVisible(false);
+        this._renderList();
+
+        this._backdrop.set_position(0, 0);
+        this._backdrop.set_size(global.stage.width, global.stage.height);
+
+        if (!this._backdrop.get_parent())
+            Main.uiGroup.add_child(this._backdrop);
+
+        this._backdrop.show();
+        this._positionCard();
+
+        const grab = Main.pushModal(this._backdrop, {
+            actionMode: Shell.ActionMode.POPUP,
+        });
+
+        if (!grab) {
+            this._backdrop.hide();
+            if (this._backdrop.get_parent())
+                Main.uiGroup.remove_child(this._backdrop);
+            return;
+        }
+
+        this._grab = grab;
+        this._isOpen = true;
+        this._card.grab_key_focus();
+    }
+
+    close() {
+        if (!this._isOpen)
+            return;
+
+        this._isOpen = false;
+
+        if (this._grab) {
+            Main.popModal(this._grab);
+            this._grab = null;
+        }
+
+        this._setSearchVisible(false);
+
+        if (this._backdrop) {
+            this._backdrop.hide();
+            if (this._backdrop.get_parent())
+                Main.uiGroup.remove_child(this._backdrop);
+        }
+    }
+
+    _toggleSearch() {
+        this._setSearchVisible(!this._searchVisible);
+    }
+
+    _setSearchVisible(visible) {
+        this._searchVisible = visible;
+        this._searchContainer.visible = visible;
+
+        if (visible) {
+            this._searchToggleBtn.add_style_class_name('cm-header-btn-active');
+            this._searchEntry.grab_key_focus();
+        } else {
+            this._searchToggleBtn.remove_style_class_name('cm-header-btn-active');
+            if (this._searchEntry.get_text().length > 0)
+                this._searchEntry.set_text('');
+            this._searchQuery = '';
+        }
+    }
+
+    _positionCard() {
+        const [px, py] = global.get_pointer();
+        let monitorIndex = Main.layoutManager.primaryIndex;
+
+        for (let i = 0; i < Main.layoutManager.monitors.length; i++) {
+            const m = Main.layoutManager.monitors[i];
+            if (px >= m.x && px < m.x + m.width && py >= m.y && py < m.y + m.height) {
+                monitorIndex = i;
+                break;
+            }
+        }
+
+        const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+        const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
+        const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
+
+        let x = px + CURSOR_OFFSET;
+        let y = py + CURSOR_OFFSET;
+
+        const maxX = workArea.x + workArea.width - POPUP_WIDTH - SCREEN_MARGIN;
+        const maxY = workArea.y + workArea.height - cardHeight - SCREEN_MARGIN;
+
+        if (x > maxX)
+            x = px - POPUP_WIDTH - CURSOR_OFFSET;
+        if (y > maxY)
+            y = py - cardHeight - CURSOR_OFFSET;
+
+        x = Math.max(workArea.x + SCREEN_MARGIN, Math.min(x, maxX));
+        y = Math.max(workArea.y + SCREEN_MARGIN, Math.min(y, maxY));
+
+        this._card.set_position(Math.round(x), Math.round(y));
+    }
+
+    _renderList() {
+        this._listBox.destroy_all_children();
+
+        const query = this._searchQuery;
+        const filterFn = item => !query || item.text.toLowerCase().includes(query);
+
+        const pinned = this._store.getPinned().filter(filterFn);
+        const unpinned = this._store.getUnpinned().filter(filterFn);
+
+        this._clearBtn.reactive = this._store.getUnpinned().length > 0;
+        this._clearBtn.opacity = this._clearBtn.reactive ? 255 : 100;
+
+        if (pinned.length === 0 && unpinned.length === 0) {
+            const emptyLabel = new St.Label({
+                style_class: 'cm-empty-label',
+                text: query ? 'Eşleşen öğe bulunamadı' : 'Pano geçmişi boş',
+                x_align: Clutter.ActorAlign.CENTER,
+                x_expand: true,
+            });
+            this._listBox.add_child(emptyLabel);
+            return;
+        }
+
+        if (pinned.length > 0) {
+            this._listBox.add_child(this._createSectionLabel('Sabitlenenler'));
+            for (const item of pinned)
+                this._listBox.add_child(this._createItemRow(item));
+        }
+
+        if (unpinned.length > 0) {
+            if (pinned.length > 0)
+                this._listBox.add_child(this._createSectionLabel('Son Kopyalananlar'));
+
+            for (const item of unpinned)
+                this._listBox.add_child(this._createItemRow(item));
+        }
+    }
+
+    _createSectionLabel(title) {
+        return new St.Label({
+            style_class: 'cm-section-label',
+            text: title,
+            x_expand: true,
+        });
+    }
+
+    _createItemRow(item) {
+        const row = new St.BoxLayout({
+            style_class: item.pinned ? 'cm-item-row cm-item-row-pinned' : 'cm-item-row',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const label = new St.Label({
+            style_class: 'cm-item-label',
+            text: formatPreviewText(item.text),
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        label.clutter_text.line_wrap = true;
+        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+
+        const selectBtn = new St.Button({
+            style_class: 'cm-item-select-btn',
+            can_focus: true,
+            x_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            child: label,
+        });
+        selectBtn.connect('clicked', () => {
+            if (this._onSelectItem)
+                this._onSelectItem(item);
+            this.close();
+        });
+        row.add_child(selectBtn);
+
+        const actionsBox = new St.BoxLayout({
+            style_class: 'cm-item-actions',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const pinBtn = new St.Button({
+            style_class: item.pinned ? 'cm-action-btn cm-pin-btn-active' : 'cm-action-btn',
+            can_focus: true,
+            accessible_name: item.pinned ? 'Sabitlemeyi Kaldır' : 'Sabitle',
+            child: new St.Icon({
+                icon_name: 'view-pin-symbolic',
+                style_class: 'cm-action-icon',
+            }),
+        });
+        pinBtn.connect('clicked', () => {
+            this._store.togglePin(item.id);
+        });
+        actionsBox.add_child(pinBtn);
+
+        const deleteBtn = new St.Button({
+            style_class: 'cm-action-btn cm-delete-btn',
+            can_focus: true,
+            accessible_name: 'Sil',
+            child: new St.Icon({
+                icon_name: 'window-close-symbolic',
+                style_class: 'cm-action-icon',
+            }),
+        });
+        deleteBtn.connect('clicked', () => {
+            this._store.deleteItem(item.id);
+        });
+        actionsBox.add_child(deleteBtn);
+
+        row.add_child(actionsBox);
+        return row;
+    }
+
+    destroy() {
+        this._destroyed = true;
+        this.close();
+
+        if (this._unsubscribeStore) {
+            this._unsubscribeStore();
+            this._unsubscribeStore = null;
+        }
+
+        for (const { obj, id } of this._signalIds) {
+            try {
+                obj.disconnect(id);
+            } catch {
+                // Ignore if actor was already disposed
+            }
+        }
+        this._signalIds = [];
+
+        if (this._backdrop) {
+            this._backdrop.destroy();
+            this._backdrop = null;
+        }
+
+        this._card = null;
+        this._titleLabel = null;
+        this._searchToggleBtn = null;
+        this._clearBtn = null;
+        this._searchContainer = null;
+        this._searchEntry = null;
+        this._scrollView = null;
+        this._listBox = null;
+        this._store = null;
+        this._onSelectItem = null;
+    }
+}

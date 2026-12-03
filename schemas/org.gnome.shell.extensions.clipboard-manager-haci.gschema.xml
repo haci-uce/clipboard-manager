@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.clipboard-manager-haci"
+          path="/org/gnome/shell/extensions/clipboard-manager-haci/">
+    <key name="toggle-shortcut" type="as">
+      <default>['&lt;Alt&gt;v']</default>
+      <summary>Toggle clipboard popup shortcut</summary>
+      <description>Global keyboard shortcut to open or close the floating clipboard history popup.</description>
+    </key>
+    <key name="history-limit" type="i">
+      <range min="10" max="500"/>
+      <default>50</default>
+      <summary>Maximum history items</summary>
+      <description>Maximum number of unpinned text entries kept in clipboard history.</description>
+    </key>
+    <key name="plain-text-only" type="b">
+      <default>true</default>
+      <summary>Copy as clean plain text</summary>
+      <description>Normalize line endings and strip control characters so entries are always copied as clean plain text.</description>
+    </key>
+  </schema>
+</schemalist>

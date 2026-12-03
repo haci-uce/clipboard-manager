@@ -1,0 +1,12 @@
+{
+  "uuid": "clipboard-manager@haci",
+  "name": "Clipboard Manager",
+  "description": "Minimalist, background-only clipboard history manager with a floating popup and async persistence.",
+  "shell-version": [
+    "48",
+    "49",
+    "50"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.clipboard-manager-haci",
+  "version": 1
+}
