@@ -41,8 +41,13 @@ export class ClipboardPopup {
 
         // Dragging state & user-adjusted position
         this._dragging = false;
-        this._dragOffsetX = 0;
-        this._dragOffsetY = 0;
+        this._dragGrab = null;
+        this._dragPointerStartX = 0;
+        this._dragPointerStartY = 0;
+        this._dragCardStartX = 0;
+        this._dragCardStartY = 0;
+        this._dragCardW = POPUP_WIDTH;
+        this._dragCardH = 200;
         this._customPosition = null;
 
         this._signalIds = [];
@@ -64,7 +69,7 @@ export class ClipboardPopup {
             width: POPUP_WIDTH,
         });
 
-        // Header bar (left portion is mouse-draggable)
+        // Header bar (left portion is mouse-draggable without changing cursor)
         const header = new St.BoxLayout({
             style_class: 'cm-header',
             orientation: Clutter.Orientation.HORIZONTAL,
@@ -80,7 +85,6 @@ export class ClipboardPopup {
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        this._dragHandle.cursor_type = Clutter.CursorType.MOVE;
 
         this._titleLabel = new St.Label({
             style_class: 'cm-title',
@@ -95,13 +99,46 @@ export class ClipboardPopup {
                 return Clutter.EVENT_PROPAGATE;
 
             const [ex, ey] = event.get_coords();
-            const [cx, cy] = this._card.get_transformed_position();
+            const [cx, cy] = this._card.get_position();
+            const [cw, ch] = this._card.get_size();
 
             this._dragging = true;
-            this._dragOffsetX = ex - cx;
-            this._dragOffsetY = ey - cy;
-            this._card.add_style_class_name('cm-popup-dragging');
+            this._dragPointerStartX = ex;
+            this._dragPointerStartY = ey;
+            this._dragCardStartX = cx;
+            this._dragCardStartY = cy;
+            this._dragCardW = cw > 0 ? cw : POPUP_WIDTH;
+            this._dragCardH = ch > 0 ? ch : 200;
 
+            if (!this._dragGrab)
+                this._dragGrab = global.stage.grab(this._dragHandle);
+
+            this._card.add_style_class_name('cm-popup-dragging');
+            return Clutter.EVENT_STOP;
+        });
+
+        this._connect(this._dragHandle, 'motion-event', (_actor, event) => {
+            if (!this._dragging)
+                return Clutter.EVENT_PROPAGATE;
+
+            if ((event.get_state() & Clutter.ModifierType.BUTTON1_MASK) === 0) {
+                this._finishDrag();
+                return Clutter.EVENT_PROPAGATE;
+            }
+
+            const [ex, ey] = event.get_coords();
+            const rawX = this._dragCardStartX + (ex - this._dragPointerStartX);
+            const rawY = this._dragCardStartY + (ey - this._dragPointerStartY);
+            this._moveCardClamped(rawX, rawY, this._dragCardW, this._dragCardH, ex, ey);
+
+            return Clutter.EVENT_STOP;
+        });
+
+        this._connect(this._dragHandle, 'button-release-event', (_actor, event) => {
+            if (!this._dragging || event.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+
+            this._finishDrag();
             return Clutter.EVENT_STOP;
         });
 
@@ -134,6 +171,20 @@ export class ClipboardPopup {
             this._store.clearUnpinned();
         });
         header.add_child(this._clearBtn);
+
+        this._closeBtn = new St.Button({
+            style_class: 'cm-header-btn cm-close-btn',
+            can_focus: false,
+            accessible_name: 'Kapat',
+            child: new St.Icon({
+                icon_name: 'window-close-symbolic',
+                style_class: 'cm-header-icon',
+            }),
+        });
+        this._connect(this._closeBtn, 'clicked', () => {
+            this.close();
+        });
+        header.add_child(this._closeBtn);
 
         this._card.add_child(header);
 
@@ -237,28 +288,20 @@ export class ClipboardPopup {
 
             const type = event.type();
 
-            if (this._dragging) {
-                if (type === Clutter.EventType.MOTION) {
-                    const [ex, ey] = event.get_coords();
-                    this._moveCardTo(ex - this._dragOffsetX, ey - this._dragOffsetY);
-                    return Clutter.EVENT_STOP;
-                }
-
-                if (type === Clutter.EventType.BUTTON_RELEASE) {
-                    const [cx, cy] = this._card.get_position();
-                    this._customPosition = { x: Math.round(cx), y: Math.round(cy) };
-                    this._endDrag();
-                    return Clutter.EVENT_STOP;
-                }
-            }
-
             if (type === Clutter.EventType.KEY_PRESS) {
                 const symbol = event.get_key_symbol();
                 if (symbol === Clutter.KEY_Escape) {
                     this.close();
                     return Clutter.EVENT_STOP;
                 }
-            } else if (type === Clutter.EventType.BUTTON_PRESS) {
+                return Clutter.EVENT_PROPAGATE;
+            }
+
+            // While dragging, let _dragHandle's grab handle all pointer events cleanly
+            if (this._dragging)
+                return Clutter.EVENT_PROPAGATE;
+
+            if (type === Clutter.EventType.BUTTON_PRESS) {
                 const [ex, ey] = event.get_coords();
                 const [cx, cy] = this._card.get_transformed_position();
                 const [cw, ch] = this._card.get_transformed_size();
@@ -285,7 +328,20 @@ export class ClipboardPopup {
         }
     }
 
+    _finishDrag() {
+        if (this._card) {
+            const [cx, cy] = this._card.get_position();
+            this._customPosition = { x: Math.round(cx), y: Math.round(cy) };
+        }
+        this._endDrag();
+    }
+
     _endDrag() {
+        if (this._dragGrab) {
+            this._dragGrab.dismiss();
+            this._dragGrab = null;
+        }
+
         if (!this._dragging)
             return;
 
@@ -340,17 +396,12 @@ export class ClipboardPopup {
         return Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
     }
 
-    _moveCardTo(rawX, rawY) {
-        const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
-        const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
-        const centerX = rawX + POPUP_WIDTH / 2;
-        const centerY = rawY + cardHeight / 2;
-        const workArea = this._getMonitorWorkAreaAt(centerX, centerY);
-
+    _moveCardClamped(rawX, rawY, cardW, cardH, refX, refY) {
+        const workArea = this._getMonitorWorkAreaAt(refX, refY);
         const minX = workArea.x + SCREEN_MARGIN;
         const minY = workArea.y + SCREEN_MARGIN;
-        const maxX = Math.max(minX, workArea.x + workArea.width - POPUP_WIDTH - SCREEN_MARGIN);
-        const maxY = Math.max(minY, workArea.y + workArea.height - cardHeight - SCREEN_MARGIN);
+        const maxX = Math.max(minX, workArea.x + workArea.width - cardW - SCREEN_MARGIN);
+        const maxY = Math.max(minY, workArea.y + workArea.height - cardH - SCREEN_MARGIN);
 
         const x = Math.max(minX, Math.min(rawX, maxX));
         const y = Math.max(minY, Math.min(rawY, maxY));
@@ -359,15 +410,17 @@ export class ClipboardPopup {
     }
 
     _positionCard() {
+        const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
+        const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
+
         if (this._customPosition) {
-            this._moveCardTo(this._customPosition.x, this._customPosition.y);
+            const { x, y } = this._customPosition;
+            this._moveCardClamped(x, y, POPUP_WIDTH, cardHeight, x + POPUP_WIDTH / 2, y + cardHeight / 2);
             return;
         }
 
         const [px, py] = global.get_pointer();
         const workArea = this._getMonitorWorkAreaAt(px, py);
-        const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
-        const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
 
         let x = px + CURSOR_OFFSET;
         let y = py + CURSOR_OFFSET;
@@ -529,6 +582,7 @@ export class ClipboardPopup {
         this._titleLabel = null;
         this._searchToggleBtn = null;
         this._clearBtn = null;
+        this._closeBtn = null;
         this._searchContainer = null;
         this._searchEntry = null;
         this._scrollView = null;

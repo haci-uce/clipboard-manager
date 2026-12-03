@@ -46,7 +46,8 @@
     color: #78aeed;
 }
 
-.cm-clear-btn:hover {
+.cm-clear-btn:hover,
+.cm-close-btn:hover {
     background-color: rgba(224, 27, 36, 0.25);
     color: #ff7b63;
 }
