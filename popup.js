@@ -62,14 +62,51 @@ export class ClipboardPopup {
     }
 
     _buildUI() {
+        // Full-stage transparent reactive backdrop (can_focus: false) so ANY
+        // outside click (desktop, same window, other window, panel) is caught
+        // immediately on Wayland WITHOUT stealing keyboard/cursor focus.
+        this._backdrop = new St.Widget({
+            style_class: 'cm-backdrop',
+            reactive: true,
+            can_focus: false,
+            visible: false,
+            x: 0,
+            y: 0,
+        });
+
+        this._connect(this._backdrop, 'button-press-event', (_actor, event) => {
+            if (this._dragging)
+                return Clutter.EVENT_PROPAGATE;
+
+            const [ex, ey] = event.get_coords();
+            if (!this._isPointInsideCard(ex, ey)) {
+                this.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
+        this._connect(this._backdrop, 'touch-event', (_actor, event) => {
+            if (this._dragging || event.type() !== Clutter.EventType.TOUCH_BEGIN)
+                return Clutter.EVENT_PROPAGATE;
+
+            const [ex, ey] = event.get_coords();
+            if (!this._isPointInsideCard(ex, ey)) {
+                this.close();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+
         this._card = new St.BoxLayout({
             style_class: 'cm-popup-card',
             orientation: Clutter.Orientation.VERTICAL,
             reactive: true,
             can_focus: false,
-            visible: false,
             width: POPUP_WIDTH,
         });
+        this._connect(this._card, 'button-press-event', () => Clutter.EVENT_STOP);
+        this._backdrop.add_child(this._card);
 
         // Header bar (left portion is mouse-draggable without changing cursor)
         const header = new St.BoxLayout({
@@ -236,6 +273,12 @@ export class ClipboardPopup {
         return id;
     }
 
+    _isPointInsideCard(x, y) {
+        const [cx, cy] = this._card.get_transformed_position();
+        const [cw, ch] = this._card.get_transformed_size();
+        return x >= cx && x <= cx + cw && y >= cy && y <= cy + ch;
+    }
+
     toggle() {
         if (this._destroyed)
             return;
@@ -254,10 +297,13 @@ export class ClipboardPopup {
         this._setSearchVisible(false);
         this._renderList();
 
-        if (!this._card.get_parent())
-            Main.uiGroup.add_child(this._card);
+        this._backdrop.set_position(0, 0);
+        this._backdrop.set_size(global.stage.width, global.stage.height);
 
-        this._card.show();
+        if (!this._backdrop.get_parent())
+            Main.uiGroup.add_child(this._backdrop);
+
+        this._backdrop.show();
         this._positionCard();
 
         this._isOpen = true;
@@ -273,54 +319,28 @@ export class ClipboardPopup {
         this._detachStageListener();
         this._setSearchVisible(false);
 
-        if (this._card) {
-            this._card.hide();
-            if (this._card.get_parent())
-                Main.uiGroup.remove_child(this._card);
+        if (this._backdrop) {
+            this._backdrop.hide();
+            if (this._backdrop.get_parent())
+                Main.uiGroup.remove_child(this._backdrop);
         }
     }
 
     _attachStageListener() {
-        if (this._stageEventId)
-            return;
+        if (!this._stageEventId) {
+            this._stageEventId = global.stage.connect('captured-event', (_stage, event) => {
+                if (!this._isOpen)
+                    return Clutter.EVENT_PROPAGATE;
 
-        this._stageEventId = global.stage.connect('captured-event', (_stage, event) => {
-            if (!this._isOpen)
-                return Clutter.EVENT_PROPAGATE;
-
-            const type = event.type();
-
-            if (type === Clutter.EventType.KEY_PRESS) {
-                const symbol = event.get_key_symbol();
-                if (symbol === Clutter.KEY_Escape) {
+                const type = event.type();
+                if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
                     this.close();
                     return Clutter.EVENT_STOP;
                 }
+
                 return Clutter.EVENT_PROPAGATE;
-            }
-
-            // While dragging, let _dragHandle's grab handle all pointer events cleanly
-            if (this._dragging)
-                return Clutter.EVENT_PROPAGATE;
-
-            if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) {
-                const [ex, ey] = event.get_coords();
-                const [cx, cy] = this._card.get_transformed_position();
-                const [cw, ch] = this._card.get_transformed_size();
-
-                const insideCard =
-                    ex >= cx && ex <= cx + cw &&
-                    ey >= cy && ey <= cy + ch;
-
-                if (!insideCard) {
-                    const hadModal = this._grab !== null;
-                    this.close();
-                    return hadModal ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
-                }
-            }
-
-            return Clutter.EVENT_PROPAGATE;
-        });
+            });
+        }
 
         if (!this._focusWindowId) {
             this._focusWindowId = global.display.connect('notify::focus-window', () => {
@@ -385,7 +405,7 @@ export class ClipboardPopup {
             this._searchToggleBtn.add_style_class_name('cm-header-btn-active');
             // Temporarily acquire modal focus ONLY while typing in search
             if (!this._grab && this._isOpen) {
-                const grab = Main.pushModal(this._card, {
+                const grab = Main.pushModal(this._backdrop, {
                     actionMode: Shell.ActionMode.POPUP,
                 });
                 if (grab)
@@ -597,11 +617,12 @@ export class ClipboardPopup {
         }
         this._signalIds = [];
 
-        if (this._card) {
-            this._card.destroy();
-            this._card = null;
+        if (this._backdrop) {
+            this._backdrop.destroy();
+            this._backdrop = null;
         }
 
+        this._card = null;
         this._dragHandle = null;
         this._titleLabel = null;
         this._searchToggleBtn = null;
