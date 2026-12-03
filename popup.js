@@ -62,40 +62,31 @@ export class ClipboardPopup {
     }
 
     _buildUI() {
-        // Full-stage transparent reactive backdrop (can_focus: false) so ANY
-        // outside click (desktop, same window, other window, panel) is caught
-        // immediately on Wayland WITHOUT stealing keyboard/cursor focus.
-        this._backdrop = new St.Widget({
-            style_class: 'cm-backdrop',
+        // Full-stage transparent reactive backdrop kept as a SIBLING behind _card
+        // so ANY click outside _card (desktop, same window, other window, panel)
+        // hits _backdrop immediately WITHOUT stealing keyboard/cursor focus or
+        // interfering with _card's layout/buttons.
+        this._backdrop = new Clutter.Actor({
             reactive: true,
-            can_focus: false,
             visible: false,
             x: 0,
             y: 0,
         });
 
-        this._connect(this._backdrop, 'button-press-event', (_actor, event) => {
+        this._connect(this._backdrop, 'button-press-event', () => {
             if (this._dragging)
                 return Clutter.EVENT_PROPAGATE;
 
-            const [ex, ey] = event.get_coords();
-            if (!this._isPointInsideCard(ex, ey)) {
-                this.close();
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
+            this.close();
+            return Clutter.EVENT_STOP;
         });
 
         this._connect(this._backdrop, 'touch-event', (_actor, event) => {
             if (this._dragging || event.type() !== Clutter.EventType.TOUCH_BEGIN)
                 return Clutter.EVENT_PROPAGATE;
 
-            const [ex, ey] = event.get_coords();
-            if (!this._isPointInsideCard(ex, ey)) {
-                this.close();
-                return Clutter.EVENT_STOP;
-            }
-            return Clutter.EVENT_PROPAGATE;
+            this.close();
+            return Clutter.EVENT_STOP;
         });
 
         this._card = new St.BoxLayout({
@@ -103,10 +94,9 @@ export class ClipboardPopup {
             orientation: Clutter.Orientation.VERTICAL,
             reactive: true,
             can_focus: false,
+            visible: false,
             width: POPUP_WIDTH,
         });
-        this._connect(this._card, 'button-press-event', () => Clutter.EVENT_STOP);
-        this._backdrop.add_child(this._card);
 
         // Header bar (left portion is mouse-draggable without changing cursor)
         const header = new St.BoxLayout({
@@ -302,8 +292,13 @@ export class ClipboardPopup {
 
         if (!this._backdrop.get_parent())
             Main.uiGroup.add_child(this._backdrop);
+        if (!this._card.get_parent())
+            Main.uiGroup.add_child(this._card);
+
+        Main.uiGroup.set_child_above_sibling(this._card, this._backdrop);
 
         this._backdrop.show();
+        this._card.show();
         this._positionCard();
 
         this._isOpen = true;
@@ -318,6 +313,12 @@ export class ClipboardPopup {
         this._endDrag();
         this._detachStageListener();
         this._setSearchVisible(false);
+
+        if (this._card) {
+            this._card.hide();
+            if (this._card.get_parent())
+                Main.uiGroup.remove_child(this._card);
+        }
 
         if (this._backdrop) {
             this._backdrop.hide();
@@ -336,6 +337,16 @@ export class ClipboardPopup {
                 if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
                     this.close();
                     return Clutter.EVENT_STOP;
+                }
+
+                // When search modal is active, also close on outside click/touch
+                if (this._grab && !this._dragging &&
+                    (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN)) {
+                    const [ex, ey] = event.get_coords();
+                    if (!this._isPointInsideCard(ex, ey)) {
+                        this.close();
+                        return Clutter.EVENT_STOP;
+                    }
                 }
 
                 return Clutter.EVENT_PROPAGATE;
@@ -405,7 +416,7 @@ export class ClipboardPopup {
             this._searchToggleBtn.add_style_class_name('cm-header-btn-active');
             // Temporarily acquire modal focus ONLY while typing in search
             if (!this._grab && this._isOpen) {
-                const grab = Main.pushModal(this._backdrop, {
+                const grab = Main.pushModal(this._card, {
                     actionMode: Shell.ActionMode.POPUP,
                 });
                 if (grab)
@@ -617,12 +628,16 @@ export class ClipboardPopup {
         }
         this._signalIds = [];
 
+        if (this._card) {
+            this._card.destroy();
+            this._card = null;
+        }
+
         if (this._backdrop) {
             this._backdrop.destroy();
             this._backdrop = null;
         }
 
-        this._card = null;
         this._dragHandle = null;
         this._titleLabel = null;
         this._searchToggleBtn = null;
