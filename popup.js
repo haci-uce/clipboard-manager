@@ -34,6 +34,7 @@ export class ClipboardPopup {
 
         this._isOpen = false;
         this._grab = null;
+        this._cardCaptureId = 0;
         this._stageEventId = 0;
         this._focusWindowId = 0;
         this._overviewShowingId = 0;
@@ -419,8 +420,10 @@ export class ClipboardPopup {
                 const grab = Main.pushModal(this._card, {
                     actionMode: Shell.ActionMode.POPUP,
                 });
-                if (grab)
+                if (grab) {
                     this._grab = grab;
+                    this._attachCardModalCapture();
+                }
             }
             this._searchEntry.grab_key_focus();
         } else {
@@ -430,10 +433,45 @@ export class ClipboardPopup {
             this._searchQuery = '';
 
             // Release modal grab immediately so focus returns to active app cursor
+            this._detachCardModalCapture();
             if (this._grab) {
                 Main.popModal(this._grab);
                 this._grab = null;
             }
+        }
+    }
+
+    _attachCardModalCapture() {
+        if (this._cardCaptureId || !this._card)
+            return;
+
+        this._cardCaptureId = this._card.connect('captured-event', (_actor, event) => {
+            if (!this._isOpen || !this._grab)
+                return Clutter.EVENT_PROPAGATE;
+
+            const type = event.type();
+            if (type === Clutter.EventType.KEY_PRESS && event.get_key_symbol() === Clutter.KEY_Escape) {
+                this.close();
+                return Clutter.EVENT_STOP;
+            }
+
+            if (!this._dragging &&
+                (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN)) {
+                const [ex, ey] = event.get_coords();
+                if (!this._isPointInsideCard(ex, ey)) {
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
+            }
+
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _detachCardModalCapture() {
+        if (this._cardCaptureId && this._card) {
+            this._card.disconnect(this._cardCaptureId);
+            this._cardCaptureId = 0;
         }
     }
 
