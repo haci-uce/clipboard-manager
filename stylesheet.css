@@ -1,7 +1,3 @@
-.cm-backdrop {
-    background-color: transparent;
-}
-
 .cm-popup-card {
     background-color: rgba(30, 30, 34, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -11,10 +7,19 @@
     max-height: 440px;
 }
 
+.cm-popup-dragging {
+    border-color: rgba(120, 174, 237, 0.55);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+}
+
 .cm-header {
     padding: 2px 4px 8px 6px;
     spacing: 4px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cm-drag-handle {
+    padding: 2px 4px 2px 0;
 }
 
 .cm-title {

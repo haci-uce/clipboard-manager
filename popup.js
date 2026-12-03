@@ -34,9 +34,16 @@ export class ClipboardPopup {
 
         this._isOpen = false;
         this._grab = null;
+        this._stageEventId = 0;
         this._searchVisible = false;
         this._searchQuery = '';
         this._destroyed = false;
+
+        // Dragging state & user-adjusted position
+        this._dragging = false;
+        this._dragOffsetX = 0;
+        this._dragOffsetY = 0;
+        this._customPosition = null;
 
         this._signalIds = [];
         this._unsubscribeStore = this._store.onChange(() => {
@@ -48,23 +55,16 @@ export class ClipboardPopup {
     }
 
     _buildUI() {
-        this._backdrop = new St.Widget({
-            style_class: 'cm-backdrop',
-            reactive: true,
-            visible: false,
-            x: 0,
-            y: 0,
-        });
-
         this._card = new St.BoxLayout({
             style_class: 'cm-popup-card',
             orientation: Clutter.Orientation.VERTICAL,
             reactive: true,
+            can_focus: false,
+            visible: false,
             width: POPUP_WIDTH,
         });
-        this._backdrop.add_child(this._card);
 
-        // Header bar
+        // Header bar (left portion is mouse-draggable)
         const header = new St.BoxLayout({
             style_class: 'cm-header',
             orientation: Clutter.Orientation.HORIZONTAL,
@@ -72,17 +72,44 @@ export class ClipboardPopup {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
+        this._dragHandle = new St.BoxLayout({
+            style_class: 'cm-drag-handle',
+            orientation: Clutter.Orientation.HORIZONTAL,
+            reactive: true,
+            can_focus: false,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._dragHandle.cursor_type = Clutter.CursorType.MOVE;
+
         this._titleLabel = new St.Label({
             style_class: 'cm-title',
             text: 'Pano',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
-        header.add_child(this._titleLabel);
+        this._dragHandle.add_child(this._titleLabel);
+
+        this._connect(this._dragHandle, 'button-press-event', (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+                return Clutter.EVENT_PROPAGATE;
+
+            const [ex, ey] = event.get_coords();
+            const [cx, cy] = this._card.get_transformed_position();
+
+            this._dragging = true;
+            this._dragOffsetX = ex - cx;
+            this._dragOffsetY = ey - cy;
+            this._card.add_style_class_name('cm-popup-dragging');
+
+            return Clutter.EVENT_STOP;
+        });
+
+        header.add_child(this._dragHandle);
 
         this._searchToggleBtn = new St.Button({
             style_class: 'cm-header-btn',
-            can_focus: true,
+            can_focus: false,
             accessible_name: 'Ara',
             child: new St.Icon({
                 icon_name: 'system-search-symbolic',
@@ -96,7 +123,7 @@ export class ClipboardPopup {
 
         this._clearBtn = new St.Button({
             style_class: 'cm-header-btn cm-clear-btn',
-            can_focus: true,
+            can_focus: false,
             accessible_name: 'Tümünü Temizle',
             child: new St.Icon({
                 icon_name: 'edit-clear-all-symbolic',
@@ -110,7 +137,7 @@ export class ClipboardPopup {
 
         this._card.add_child(header);
 
-        // Search entry (HIDDEN by default)
+        // Search entry (HIDDEN by default; only takes modal focus when opened)
         this._searchContainer = new St.BoxLayout({
             style_class: 'cm-search-container',
             orientation: Clutter.Orientation.HORIZONTAL,
@@ -148,34 +175,6 @@ export class ClipboardPopup {
         });
         this._scrollView.set_child(this._listBox);
         this._card.add_child(this._scrollView);
-
-        // Captured events on modal backdrop for Esc and outside click
-        this._connect(this._backdrop, 'captured-event', (_actor, event) => {
-            const type = event.type();
-
-            if (type === Clutter.EventType.KEY_PRESS) {
-                const symbol = event.get_key_symbol();
-                if (symbol === Clutter.KEY_Escape) {
-                    this.close();
-                    return Clutter.EVENT_STOP;
-                }
-            } else if (type === Clutter.EventType.BUTTON_PRESS) {
-                const [ex, ey] = event.get_coords();
-                const [cx, cy] = this._card.get_transformed_position();
-                const [cw, ch] = this._card.get_transformed_size();
-
-                const insideCard =
-                    ex >= cx && ex <= cx + cw &&
-                    ey >= cy && ey <= cy + ch;
-
-                if (!insideCard) {
-                    this.close();
-                    return Clutter.EVENT_STOP;
-                }
-            }
-
-            return Clutter.EVENT_PROPAGATE;
-        });
     }
 
     _connect(obj, signal, callback) {
@@ -198,33 +197,18 @@ export class ClipboardPopup {
         if (this._isOpen || this._destroyed)
             return;
 
-        // Always start with search hidden
+        // Always start with search hidden and WITHOUT stealing keyboard focus
         this._setSearchVisible(false);
         this._renderList();
 
-        this._backdrop.set_position(0, 0);
-        this._backdrop.set_size(global.stage.width, global.stage.height);
+        if (!this._card.get_parent())
+            Main.uiGroup.add_child(this._card);
 
-        if (!this._backdrop.get_parent())
-            Main.uiGroup.add_child(this._backdrop);
-
-        this._backdrop.show();
+        this._card.show();
         this._positionCard();
 
-        const grab = Main.pushModal(this._backdrop, {
-            actionMode: Shell.ActionMode.POPUP,
-        });
-
-        if (!grab) {
-            this._backdrop.hide();
-            if (this._backdrop.get_parent())
-                Main.uiGroup.remove_child(this._backdrop);
-            return;
-        }
-
-        this._grab = grab;
         this._isOpen = true;
-        this._card.grab_key_focus();
+        this._attachStageListener();
     }
 
     close() {
@@ -232,19 +216,81 @@ export class ClipboardPopup {
             return;
 
         this._isOpen = false;
-
-        if (this._grab) {
-            Main.popModal(this._grab);
-            this._grab = null;
-        }
-
+        this._endDrag();
+        this._detachStageListener();
         this._setSearchVisible(false);
 
-        if (this._backdrop) {
-            this._backdrop.hide();
-            if (this._backdrop.get_parent())
-                Main.uiGroup.remove_child(this._backdrop);
+        if (this._card) {
+            this._card.hide();
+            if (this._card.get_parent())
+                Main.uiGroup.remove_child(this._card);
         }
+    }
+
+    _attachStageListener() {
+        if (this._stageEventId)
+            return;
+
+        this._stageEventId = global.stage.connect('captured-event', (_stage, event) => {
+            if (!this._isOpen)
+                return Clutter.EVENT_PROPAGATE;
+
+            const type = event.type();
+
+            if (this._dragging) {
+                if (type === Clutter.EventType.MOTION) {
+                    const [ex, ey] = event.get_coords();
+                    this._moveCardTo(ex - this._dragOffsetX, ey - this._dragOffsetY);
+                    return Clutter.EVENT_STOP;
+                }
+
+                if (type === Clutter.EventType.BUTTON_RELEASE) {
+                    const [cx, cy] = this._card.get_position();
+                    this._customPosition = { x: Math.round(cx), y: Math.round(cy) };
+                    this._endDrag();
+                    return Clutter.EVENT_STOP;
+                }
+            }
+
+            if (type === Clutter.EventType.KEY_PRESS) {
+                const symbol = event.get_key_symbol();
+                if (symbol === Clutter.KEY_Escape) {
+                    this.close();
+                    return Clutter.EVENT_STOP;
+                }
+            } else if (type === Clutter.EventType.BUTTON_PRESS) {
+                const [ex, ey] = event.get_coords();
+                const [cx, cy] = this._card.get_transformed_position();
+                const [cw, ch] = this._card.get_transformed_size();
+
+                const insideCard =
+                    ex >= cx && ex <= cx + cw &&
+                    ey >= cy && ey <= cy + ch;
+
+                if (!insideCard) {
+                    const hadModal = this._grab !== null;
+                    this.close();
+                    return hadModal ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
+                }
+            }
+
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+
+    _detachStageListener() {
+        if (this._stageEventId) {
+            global.stage.disconnect(this._stageEventId);
+            this._stageEventId = 0;
+        }
+    }
+
+    _endDrag() {
+        if (!this._dragging)
+            return;
+
+        this._dragging = false;
+        this._card?.remove_style_class_name('cm-popup-dragging');
     }
 
     _toggleSearch() {
@@ -257,17 +303,30 @@ export class ClipboardPopup {
 
         if (visible) {
             this._searchToggleBtn.add_style_class_name('cm-header-btn-active');
+            // Temporarily acquire modal focus ONLY while typing in search
+            if (!this._grab && this._isOpen) {
+                const grab = Main.pushModal(this._card, {
+                    actionMode: Shell.ActionMode.POPUP,
+                });
+                if (grab)
+                    this._grab = grab;
+            }
             this._searchEntry.grab_key_focus();
         } else {
             this._searchToggleBtn.remove_style_class_name('cm-header-btn-active');
             if (this._searchEntry.get_text().length > 0)
                 this._searchEntry.set_text('');
             this._searchQuery = '';
+
+            // Release modal grab immediately so focus returns to active app cursor
+            if (this._grab) {
+                Main.popModal(this._grab);
+                this._grab = null;
+            }
         }
     }
 
-    _positionCard() {
-        const [px, py] = global.get_pointer();
+    _getMonitorWorkAreaAt(px, py) {
         let monitorIndex = Main.layoutManager.primaryIndex;
 
         for (let i = 0; i < Main.layoutManager.monitors.length; i++) {
@@ -278,7 +337,35 @@ export class ClipboardPopup {
             }
         }
 
-        const workArea = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+        return Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+    }
+
+    _moveCardTo(rawX, rawY) {
+        const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
+        const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
+        const centerX = rawX + POPUP_WIDTH / 2;
+        const centerY = rawY + cardHeight / 2;
+        const workArea = this._getMonitorWorkAreaAt(centerX, centerY);
+
+        const minX = workArea.x + SCREEN_MARGIN;
+        const minY = workArea.y + SCREEN_MARGIN;
+        const maxX = Math.max(minX, workArea.x + workArea.width - POPUP_WIDTH - SCREEN_MARGIN);
+        const maxY = Math.max(minY, workArea.y + workArea.height - cardHeight - SCREEN_MARGIN);
+
+        const x = Math.max(minX, Math.min(rawX, maxX));
+        const y = Math.max(minY, Math.min(rawY, maxY));
+
+        this._card.set_position(Math.round(x), Math.round(y));
+    }
+
+    _positionCard() {
+        if (this._customPosition) {
+            this._moveCardTo(this._customPosition.x, this._customPosition.y);
+            return;
+        }
+
+        const [px, py] = global.get_pointer();
+        const workArea = this._getMonitorWorkAreaAt(px, py);
         const [, natHeight] = this._card.get_preferred_height(POPUP_WIDTH);
         const cardHeight = Math.min(Math.max(natHeight, 120), POPUP_MAX_HEIGHT);
 
@@ -365,15 +452,15 @@ export class ClipboardPopup {
 
         const selectBtn = new St.Button({
             style_class: 'cm-item-select-btn',
-            can_focus: true,
+            can_focus: false,
             x_expand: true,
             x_align: Clutter.ActorAlign.FILL,
             child: label,
         });
         selectBtn.connect('clicked', () => {
+            this.close();
             if (this._onSelectItem)
                 this._onSelectItem(item);
-            this.close();
         });
         row.add_child(selectBtn);
 
@@ -385,7 +472,7 @@ export class ClipboardPopup {
 
         const pinBtn = new St.Button({
             style_class: item.pinned ? 'cm-action-btn cm-pin-btn-active' : 'cm-action-btn',
-            can_focus: true,
+            can_focus: false,
             accessible_name: item.pinned ? 'Sabitlemeyi Kaldır' : 'Sabitle',
             child: new St.Icon({
                 icon_name: 'view-pin-symbolic',
@@ -399,7 +486,7 @@ export class ClipboardPopup {
 
         const deleteBtn = new St.Button({
             style_class: 'cm-action-btn cm-delete-btn',
-            can_focus: true,
+            can_focus: false,
             accessible_name: 'Sil',
             child: new St.Icon({
                 icon_name: 'window-close-symbolic',
@@ -433,12 +520,12 @@ export class ClipboardPopup {
         }
         this._signalIds = [];
 
-        if (this._backdrop) {
-            this._backdrop.destroy();
-            this._backdrop = null;
+        if (this._card) {
+            this._card.destroy();
+            this._card = null;
         }
 
-        this._card = null;
+        this._dragHandle = null;
         this._titleLabel = null;
         this._searchToggleBtn = null;
         this._clearBtn = null;
@@ -448,5 +535,6 @@ export class ClipboardPopup {
         this._listBox = null;
         this._store = null;
         this._onSelectItem = null;
+        this._customPosition = null;
     }
 }

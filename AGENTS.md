@@ -4,9 +4,11 @@ Minimalist, background-only GNOME Shell clipboard history manager (ESM) built fo
 
 ## Core Design Principles
 - **Zero Top Bar Footprint**: Never add icons, indicators, or buttons to `Main.panel`. The extension runs invisibly in the background and surfaces only via its global shortcut (`Alt+V` by default).
+- **Non-Focus-Stealing & Instant Paste**: Opening the popup must NOT steal keyboard focus or deactivate the active text cursor (no `Main.pushModal` on open). Modal focus is acquired ONLY while the search box is explicitly opened, and released immediately on close. Clicking an item copies it silently (zero notifications), closes the popup, and pastes directly into the active cursor via `Clutter.VirtualInputDevice` (`Ctrl+Shift+V` in terminals, `Ctrl+V` elsewhere).
+- **Mouse-Draggable Window**: Users can drag the popup header to reposition the floating card; the last dragged position is remembered and clamped to monitor bounds.
 - **100% Async I/O**: All disk reads, directory creation, and writes must use `Gio.File` async APIs (`query_info_async`, `make_directory_async`, `load_contents_async`, `replace_contents_bytes_async`). Never block the GNOME Shell main thread.
 - **Hidden-by-Default Search**: The `St.Entry` search box inside the floating popup must remain hidden every time the popup opens, revealing and taking focus only when the header magnifying-glass button is clicked.
-- **Strict Lifecycle Cleanup**: `disable()` must remove keybindings, disconnect every GSettings/Clutter/Meta signal, cancel timers and `Gio.Cancellable` handles, close any active modal grab (`Main.popModal`), and destroy all Clutter/St actors.
+- **Strict Lifecycle Cleanup**: `disable()` must remove keybindings, disconnect every GSettings/Clutter/Meta/stage signal, cancel timers and `Gio.Cancellable` handles, close any active modal grab (`Main.popModal`), and destroy all Clutter/St actors.
 
 ## Architecture & Module Map
 

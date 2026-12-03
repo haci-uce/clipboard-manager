@@ -34,6 +34,7 @@ export default class ClipboardManagerExtension extends Extension {
             onSelectItem: item => {
                 this._monitor?.copyText(item.text);
                 this._store?.addItem(item.text);
+                this._monitor?.triggerPaste();
             },
         });
 
