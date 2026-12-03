@@ -35,6 +35,8 @@ export class ClipboardPopup {
         this._isOpen = false;
         this._grab = null;
         this._stageEventId = 0;
+        this._focusWindowId = 0;
+        this._overviewShowingId = 0;
         this._searchVisible = false;
         this._searchQuery = '';
         this._destroyed = false;
@@ -301,7 +303,7 @@ export class ClipboardPopup {
             if (this._dragging)
                 return Clutter.EVENT_PROPAGATE;
 
-            if (type === Clutter.EventType.BUTTON_PRESS) {
+            if (type === Clutter.EventType.BUTTON_PRESS || type === Clutter.EventType.TOUCH_BEGIN) {
                 const [ex, ey] = event.get_coords();
                 const [cx, cy] = this._card.get_transformed_position();
                 const [cw, ch] = this._card.get_transformed_size();
@@ -319,12 +321,34 @@ export class ClipboardPopup {
 
             return Clutter.EVENT_PROPAGATE;
         });
+
+        if (!this._focusWindowId) {
+            this._focusWindowId = global.display.connect('notify::focus-window', () => {
+                if (this._isOpen && !this._grab && !this._dragging)
+                    this.close();
+            });
+        }
+
+        if (!this._overviewShowingId) {
+            this._overviewShowingId = Main.overview.connect('showing', () => {
+                if (this._isOpen)
+                    this.close();
+            });
+        }
     }
 
     _detachStageListener() {
         if (this._stageEventId) {
             global.stage.disconnect(this._stageEventId);
             this._stageEventId = 0;
+        }
+        if (this._focusWindowId) {
+            global.display.disconnect(this._focusWindowId);
+            this._focusWindowId = 0;
+        }
+        if (this._overviewShowingId) {
+            Main.overview.disconnect(this._overviewShowingId);
+            this._overviewShowingId = 0;
         }
     }
 
