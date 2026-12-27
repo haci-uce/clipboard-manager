@@ -117,7 +117,7 @@ export class ClipboardPopup {
 
         this._titleLabel = new St.Label({
             style_class: 'cm-title',
-            text: 'Pano',
+            text: 'Clipboard',
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
         });
@@ -176,7 +176,7 @@ export class ClipboardPopup {
         this._searchToggleBtn = new St.Button({
             style_class: 'cm-header-btn',
             can_focus: false,
-            accessible_name: 'Ara',
+            accessible_name: 'Search',
             child: new St.Icon({
                 icon_name: 'system-search-symbolic',
                 style_class: 'cm-header-icon',
@@ -204,7 +204,7 @@ export class ClipboardPopup {
         this._closeBtn = new St.Button({
             style_class: 'cm-header-btn cm-close-btn',
             can_focus: false,
-            accessible_name: 'Kapat',
+            accessible_name: 'Close',
             child: new St.Icon({
                 icon_name: 'window-close-symbolic',
                 style_class: 'cm-header-icon',
@@ -555,14 +555,14 @@ export class ClipboardPopup {
         }
 
         if (pinned.length > 0) {
-            this._listBox.add_child(this._createSectionLabel('Sabitlenenler'));
+            this._listBox.add_child(this._createSectionLabel('Pinned'));
             for (const item of pinned)
                 this._listBox.add_child(this._createItemRow(item));
         }
 
         if (unpinned.length > 0) {
             if (pinned.length > 0)
-                this._listBox.add_child(this._createSectionLabel('Son Kopyalananlar'));
+                this._listBox.add_child(this._createSectionLabel('Recent'));
 
             for (const item of unpinned)
                 this._listBox.add_child(this._createItemRow(item));
@@ -632,7 +632,7 @@ export class ClipboardPopup {
         const deleteBtn = new St.Button({
             style_class: 'cm-action-btn cm-delete-btn',
             can_focus: false,
-            accessible_name: 'Sil',
+            accessible_name: 'Delete',
             child: new St.Icon({
                 icon_name: 'window-close-symbolic',
                 style_class: 'cm-action-icon',
