@@ -1,13 +1,18 @@
 # Clipboard Manager (GNOME Shell Extension)
 
-A minimalist, background-only clipboard history manager for **GNOME Shell 48–50** featuring a floating searchable popup, async persistence, and smart terminal-aware pasting (`Ctrl+Shift+V` in terminals, `Ctrl+V` elsewhere).
+A minimalist, background-only clipboard history manager for **GNOME Shell 48–50** with a floating searchable popup, asynchronous persistence, and terminal-aware auto-pasting.
 
 ## Features
 
-- **Background-Only Monitoring:** Tracks clipboard changes without cluttering the top panel.
-- **Floating Searchable Popup:** Fast filtering, draggable card, outside-click/ESC dismiss, and clean styling (`stylesheet.css`).
-- **Async Persistent History:** Non-blocking storage (`storage.js`, `historyStore.js`) with configurable preferences (`prefs.js`).
-- **Terminal-Aware Auto-Paste:** Automatically switches to `Ctrl+Shift+V` when the focused window is a terminal.
+- **Zero Panel Clutter:** Runs in the background without adding an indicator to the top bar.
+- **Floating Draggable Popup:** Opens near the cursor (or remembers its dragged position), supports pinning items, searching history, and dismissing via `Esc`, outside click, window switch, or Overview.
+- **Terminal-Aware Auto-Paste:** Sends `Ctrl+Shift+V` when the focused window is a recognized terminal emulator and `Ctrl+V` otherwise.
+- **Async Disk Persistence:** Debounced, non-blocking JSON storage under `~/.local/share/clipboard-manager@haci/history.json`.
+- **Preferences:** Configurable history limit (10–500 unpinned items), plain-text normalization toggle, and custom global shortcut (default: `Alt+V`).
+
+## Compatibility
+
+- GNOME Shell **48, 49, 50**
 
 ## Installation
 

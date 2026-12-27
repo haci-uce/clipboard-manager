@@ -63,10 +63,9 @@ export class ClipboardPopup {
     }
 
     _buildUI() {
-        // Full-stage transparent reactive backdrop kept as a SIBLING behind _card
-        // so ANY click outside _card (desktop, same window, other window, panel)
-        // hits _backdrop immediately WITHOUT stealing keyboard/cursor focus or
-        // interfering with _card's layout/buttons.
+        // Full-stage transparent reactive backdrop kept as a sibling behind _card
+        // so outside clicks dismiss the popup without stealing keyboard focus or
+        // interfering with _card's layout and buttons.
         this._backdrop = new Clutter.Actor({
             reactive: true,
             visible: false,
@@ -218,7 +217,7 @@ export class ClipboardPopup {
 
         this._card.add_child(header);
 
-        // Search entry (HIDDEN by default; only takes modal focus when opened)
+        // Search entry (hidden by default; acquires modal focus only when opened)
         this._searchContainer = new St.BoxLayout({
             style_class: 'cm-search-container',
             orientation: Clutter.Orientation.HORIZONTAL,
@@ -284,7 +283,7 @@ export class ClipboardPopup {
         if (this._isOpen || this._destroyed)
             return;
 
-        // Always start with search hidden and WITHOUT stealing keyboard focus
+        // Always start with search hidden and without stealing keyboard focus
         this._setSearchVisible(false);
         this._renderList();
 
@@ -415,7 +414,7 @@ export class ClipboardPopup {
 
         if (visible) {
             this._searchToggleBtn.add_style_class_name('cm-header-btn-active');
-            // Temporarily acquire modal focus ONLY while typing in search
+            // Temporarily acquire modal focus only while typing in search
             if (!this._grab && this._isOpen) {
                 const grab = Main.pushModal(this._card, {
                     actionMode: Shell.ActionMode.POPUP,
