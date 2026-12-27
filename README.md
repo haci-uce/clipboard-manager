@@ -19,11 +19,8 @@ A minimalist, background-only clipboard history manager for **GNOME Shell 48–5
 Run in a terminal:
 
 ```bash
-git clone https://github.com/haci-uce/clipboard-manager.git
-cd clipboard-manager
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/clipboard-manager@haci"
-mkdir -p "$EXT_DIR"
-cp -r ./* "$EXT_DIR/"
+git clone https://github.com/haci-uce/clipboard-manager.git "$EXT_DIR"
 glib-compile-schemas "$EXT_DIR/schemas"
 gnome-extensions enable clipboard-manager@haci
 ```
