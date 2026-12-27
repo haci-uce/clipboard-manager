@@ -191,7 +191,7 @@ export class ClipboardPopup {
         this._clearBtn = new St.Button({
             style_class: 'cm-header-btn cm-clear-btn',
             can_focus: false,
-            accessible_name: 'Tümünü Temizle',
+            accessible_name: 'Clear All',
             child: new St.Icon({
                 icon_name: 'edit-clear-all-symbolic',
                 style_class: 'cm-header-icon',
@@ -228,7 +228,7 @@ export class ClipboardPopup {
 
         this._searchEntry = new St.Entry({
             style_class: 'cm-search-entry',
-            hint_text: 'Geçmişte ara...',
+            hint_text: 'Search history...',
             can_focus: true,
             x_expand: true,
         });
@@ -547,7 +547,7 @@ export class ClipboardPopup {
         if (pinned.length === 0 && unpinned.length === 0) {
             const emptyLabel = new St.Label({
                 style_class: 'cm-empty-label',
-                text: query ? 'Eşleşen öğe bulunamadı' : 'Pano geçmişi boş',
+                text: query ? 'No matching items found' : 'Clipboard history is empty',
                 x_align: Clutter.ActorAlign.CENTER,
                 x_expand: true,
             });
@@ -619,7 +619,7 @@ export class ClipboardPopup {
         const pinBtn = new St.Button({
             style_class: item.pinned ? 'cm-action-btn cm-pin-btn-active' : 'cm-action-btn',
             can_focus: false,
-            accessible_name: item.pinned ? 'Sabitlemeyi Kaldır' : 'Sabitle',
+            accessible_name: item.pinned ? 'Unpin' : 'Pin',
             child: new St.Icon({
                 icon_name: 'view-pin-symbolic',
                 style_class: 'cm-action-icon',

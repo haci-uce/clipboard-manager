@@ -24,22 +24,22 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
         const settings = this.getSettings();
 
         const page = new Adw.PreferencesPage({
-            title: 'Genel',
+            title: 'General',
             icon_name: 'edit-paste-symbolic',
         });
         window.add(page);
 
         // History & Clipboard group
         const generalGroup = new Adw.PreferencesGroup({
-            title: 'Pano Ayarları',
-            description: 'Arka planda saklanan pano geçmişi ve kopyalama davranışını yapılandırın.',
+            title: 'Clipboard Settings',
+            description: 'Configure background clipboard history and copy behavior.',
         });
         page.add(generalGroup);
 
         // 1. History limit
         const limitRow = new Adw.SpinRow({
-            title: 'Geçmiş Limiti',
-            subtitle: 'Sabitlenmemiş en fazla kaç metin öğesinin saklanacağı',
+            title: 'History Limit',
+            subtitle: 'Maximum number of unpinned text entries to retain',
             adjustment: new Gtk.Adjustment({
                 lower: 10,
                 upper: 500,
@@ -53,23 +53,23 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
 
         // 2. Plain text copy toggle
         const plainTextRow = new Adw.SwitchRow({
-            title: 'Düz Metin Kopyalama',
-            subtitle: 'Satır sonlarını normalize eder ve kontrol karakterlerini temizleyerek saf düz metin kopyalar',
+            title: 'Plain Text Copy',
+            subtitle: 'Normalizes line endings and strips control characters when copying text',
         });
         settings.bind('plain-text-only', plainTextRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         generalGroup.add(plainTextRow);
 
         // Shortcut group
         const shortcutGroup = new Adw.PreferencesGroup({
-            title: 'Kısayol',
-            description: 'Yüzen pano penceresini açıp kapatan global klavye kısayolu.',
+            title: 'Shortcut',
+            description: 'Global keyboard shortcut to toggle the floating clipboard popup.',
         });
         page.add(shortcutGroup);
 
         // 3. Keyboard shortcut row
         const shortcutRow = new Adw.ActionRow({
-            title: 'Pano Penceresini Aç/Kapat',
-            subtitle: 'Varsayılan: Alt+V',
+            title: 'Toggle Clipboard Popup',
+            subtitle: 'Default: Alt+V',
         });
 
         const shortcutBox = new Gtk.Box({
@@ -81,13 +81,13 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
         const currentAccels = settings.get_strv('toggle-shortcut');
         const shortcutLabel = new Gtk.ShortcutLabel({
             accelerator: currentAccels[0] || DEFAULT_SHORTCUT,
-            disabled_text: 'Atanmadı',
+            disabled_text: 'Unassigned',
             valign: Gtk.Align.CENTER,
         });
         shortcutBox.append(shortcutLabel);
 
         const changeBtn = new Gtk.Button({
-            label: 'Değiştir',
+            label: 'Change',
             valign: Gtk.Align.CENTER,
         });
         changeBtn.connect('clicked', () => {
@@ -97,7 +97,7 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
 
         const resetBtn = new Gtk.Button({
             icon_name: 'edit-undo-symbolic',
-            tooltip_text: 'Varsayılana Sıfırla (Alt+V)',
+            tooltip_text: 'Reset to Default (Alt+V)',
             valign: Gtk.Align.CENTER,
         });
         resetBtn.connect('clicked', () => {
@@ -121,7 +121,7 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
 
     _openShortcutDialog(parentWindow, settings) {
         const dialog = new Gtk.Window({
-            title: 'Yeni Kısayol Belirle',
+            title: 'Set New Shortcut',
             transient_for: parentWindow,
             modal: true,
             resizable: false,
@@ -140,14 +140,14 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
         });
 
         const promptLabel = new Gtk.Label({
-            label: 'Yeni kısayol tuş kombinasyonuna basın...',
+            label: 'Press the new shortcut key combination...',
             wrap: true,
             justify: Gtk.Justification.CENTER,
         });
         box.append(promptLabel);
 
         const hintLabel = new Gtk.Label({
-            label: 'İptal etmek için Esc tuşuna basın. En az bir değiştirici tuş (Alt, Ctrl, Super) kullanın.',
+            label: 'Press Esc to cancel. Use at least one modifier key (Alt, Ctrl, Super).',
             wrap: true,
             justify: Gtk.Justification.CENTER,
             css_classes: ['dim-label', 'caption'],
@@ -169,7 +169,7 @@ export default class ClipboardManagerPreferences extends ExtensionPreferences {
                 return Gdk.EVENT_STOP;
 
             if (mask === 0) {
-                hintLabel.set_label('Lütfen Alt, Ctrl veya Super gibi bir değiştirici tuşla birlikte basın.');
+                hintLabel.set_label('Please combine with a modifier key such as Alt, Ctrl, or Super.');
                 return Gdk.EVENT_STOP;
             }
 
