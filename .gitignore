@@ -2,3 +2,5 @@ schemas/gschemas.compiled
 *.swp
 *~
 .DS_Store
+AGENTS.md
+FULL_CODE.md

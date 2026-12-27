@@ -142,14 +142,15 @@ export class ClipboardMonitor {
                 return;
 
             const useShift = isFocusedWindowTerminal();
+            const keyval = useShift ? Clutter.KEY_V : Clutter.KEY_v;
             const now = GLib.get_monotonic_time();
 
             vkbd.notify_keyval(now, Clutter.KEY_Control_L, Clutter.KeyState.PRESSED);
             if (useShift)
                 vkbd.notify_keyval(now, Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
 
-            vkbd.notify_keyval(now, Clutter.KEY_v, Clutter.KeyState.PRESSED);
-            vkbd.notify_keyval(now, Clutter.KEY_v, Clutter.KeyState.RELEASED);
+            vkbd.notify_keyval(now, keyval, Clutter.KeyState.PRESSED);
+            vkbd.notify_keyval(now, keyval, Clutter.KeyState.RELEASED);
 
             if (useShift)
                 vkbd.notify_keyval(now, Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
